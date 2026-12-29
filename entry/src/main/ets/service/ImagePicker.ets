@@ -36,9 +36,12 @@ export class ImagePicker {
 
   private static async encode(uri: string): Promise<Attachment | null> {
     let file: fs.File | null = null;
+    let src: image.ImageSource | null = null;
+    let pm: image.PixelMap | null = null;
+    let packer: image.ImagePacker | null = null;
     try {
-      file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-      const src: image.ImageSource = image.createImageSource(file.fd);
+      file = await fs.open(uri, fs.OpenMode.READ_ONLY);
+      src = image.createImageSource(file.fd);
       const info: image.ImageInfo = await src.getImageInfo();
       let w: number = info.size.width;
       let h: number = info.size.height;
@@ -48,28 +51,46 @@ export class ImagePicker {
         w = Math.max(1, Math.round(w * k));
         h = Math.max(1, Math.round(h * k));
       }
-      const pm: image.PixelMap = await src.createPixelMap({ desiredSize: { width: w, height: h } });
-      const packer: image.ImagePacker = image.createImagePacker();
+      pm = await src.createPixelMap({ desiredSize: { width: w, height: h } });
+      packer = image.createImagePacker();
       const buf: ArrayBuffer = await packer.packToData(pm, { format: 'image/jpeg', quality: 84 });
-      const b64: string = new util.Base64Helper().encodeToStringSync(new Uint8Array(buf));
+      const b64: string = await new util.Base64Helper().encodeToString(new Uint8Array(buf));
       const a: Attachment = new Attachment();
       a.id = Utils.uid('att');
       a.name = 'image_' + a.id + '.jpg';
       a.mime = 'image/jpeg';
       a.size = buf.byteLength;
       a.dataUrl = 'data:image/jpeg;base64,' + b64;
-      await src.release();
-      await pm.release();
-      packer.release();
       return a;
     } catch (e) {
       const err = e as Error;
       Logger.error('encode image failed: ' + err.message);
       return null;
     } finally {
+      if (packer !== null) {
+        try {
+          await packer.release();
+        } catch (e) {
+          Logger.warn('release packer failed');
+        }
+      }
+      if (pm !== null) {
+        try {
+          await pm.release();
+        } catch (e) {
+          Logger.warn('release pm failed');
+        }
+      }
+      if (src !== null) {
+        try {
+          await src.release();
+        } catch (e) {
+          Logger.warn('release src failed');
+        }
+      }
       if (file !== null) {
         try {
-          fs.closeSync(file);
+          await fs.close(file);
         } catch (e2) {
         }
       }
